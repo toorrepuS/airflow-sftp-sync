@@ -15,8 +15,9 @@ Key features:
 
 from datetime import datetime, timedelta
 from airflow import DAG
-from airflow.providers.standard.operators.python import PythonOperator
+from airflow.decorators import task
 from typing import Dict, Any
+from airflow.hooks.base import BaseHook
 
 from utils.sftp_client import SftpFileTransferClient
 from utils.file_transfer import FileTransferService
@@ -34,7 +35,50 @@ default_args = {
 }
 
 
-def sync_files_task(**context) -> Dict[str, Any]:
+def get_connection_details(conn_id: str) -> Dict[str, str]:
+    """Get SFTP connection details from Airflow Connection.
+    
+    Args:
+        conn_id: Connection ID in Airflow Connections
+        
+    Returns:
+        Dictionary with connection details: host, port, username, password
+        
+    Raises:
+        Exception: If connection is not found or required fields are missing
+    """
+    
+    try:
+        conn = BaseHook.get_connection(conn_id)
+        
+        # Validate required fields
+        if not conn.host:
+            raise ValueError(f"Connection '{conn_id}' is missing 'host' field")
+        if not conn.login:
+            raise ValueError(f"Connection '{conn_id}' is missing 'login' (username) field")
+        if not conn.password:
+            raise ValueError(f"Connection '{conn_id}' is missing 'password' field")
+        
+        return {
+            'host': conn.host,
+            'port': conn.port or 22,  # Default SFTP port
+            'username': conn.login,
+            'password': conn.password
+        }
+    except Exception as e:
+        error_msg = (
+            f"ERROR: Failed to get connection '{conn_id}': {str(e)}\n"
+            f"Please ensure the connection '{conn_id}' exists in Airflow Connections.\n"
+            f"Connections are automatically created if SFTP_SAMPLE_CONNECTION_IMPORT=true in .env file."
+        )
+        print("=" * 80)
+        print(error_msg)
+        print("=" * 80)
+        raise Exception(error_msg) from e
+
+
+@task
+def sync_files_task(source_base_path: str, target_base_path: str) -> Dict[str, Any]:
     """
     Main task that performs the file synchronization.
     
@@ -44,50 +88,11 @@ def sync_files_task(**context) -> Dict[str, Any]:
     3. Performs the sync operation
     4. Returns statistics about the operation
     
-    Note: In Airflow 3.x, context is automatically provided to callables.
-    The **context parameter receives the Airflow context dictionary.
+    Note: In Airflow 3.x, task decorator automatically provides context if needed.
     
     Connections are automatically created by Airflow if 
     SFTP_SAMPLE_CONNECTION_IMPORT=true in .env file.
     """
-    # Get connection details from Airflow Connections
-    # Connections are created automatically by Airflow if SFTP_SAMPLE_CONNECTION_IMPORT=true
-    from airflow.hooks.base import BaseHook
-    
-    # Helper function to get connection details
-    def get_connection_details(conn_id: str):
-        """Get SFTP connection details from Airflow Connection.
-        
-        Raises:
-            Exception: If connection is not found or required fields are missing
-        """
-        try:
-            conn = BaseHook.get_connection(conn_id)
-            
-            # Validate required fields
-            if not conn.host:
-                raise ValueError(f"Connection '{conn_id}' is missing 'host' field")
-            if not conn.login:
-                raise ValueError(f"Connection '{conn_id}' is missing 'login' (username) field")
-            if not conn.password:
-                raise ValueError(f"Connection '{conn_id}' is missing 'password' field")
-            
-            return {
-                'host': conn.host,
-                'port': conn.port or 22,  # Default SFTP port
-                'username': conn.login,
-                'password': conn.password
-            }
-        except Exception as e:
-            error_msg = (
-                f"ERROR: Failed to get connection '{conn_id}': {str(e)}\n"
-                f"Please ensure the connection '{conn_id}' exists in Airflow Connections.\n"
-                f"Connections are automatically created if SFTP_SAMPLE_CONNECTION_IMPORT=true in .env file."
-            )
-            print("=" * 80)
-            print(error_msg)
-            print("=" * 80)
-            raise Exception(error_msg) from e
     
     # Get source connection details
     try:
@@ -96,7 +101,6 @@ def sync_files_task(**context) -> Dict[str, Any]:
         source_port = source_conn['port']
         source_username = source_conn['username']
         source_password = source_conn['password']
-        source_base_path = "/upload"  # Default path for atmoz/sftp container
     except Exception as e:
         raise Exception(f"Failed to get source SFTP connection: {str(e)}") from e
     
@@ -107,7 +111,6 @@ def sync_files_task(**context) -> Dict[str, Any]:
         target_port = target_conn['port']
         target_username = target_conn['username']
         target_password = target_conn['password']
-        target_base_path = "/upload"  # Default path for atmoz/sftp container
     except Exception as e:
         raise Exception(f"Failed to get target SFTP connection: {str(e)}") from e
     
@@ -210,10 +213,19 @@ with DAG(
     tags=['sftp', 'sync', 'file-transfer'],
 ) as dag:
     
-    # Main sync task
-    # Note: In Airflow 3.x, context is automatically provided to callables
-    sync_files = PythonOperator(
-        task_id='sync_files',
-        python_callable=sync_files_task,
+    # Main sync tasks using task decorator
+    # Note: In Airflow 3.x, task decorator is the recommended way to create tasks
+    # Use .override() to set custom task_id for each task instance
+    sync_files_test1 = sync_files_task.override(task_id="sync_files_test1")(
+        source_base_path="/test1", 
+        target_base_path="/test1"
+    )
+    sync_files_test2 = sync_files_task.override(task_id="sync_files_test2")(
+        source_base_path="/test2", 
+        target_base_path="/test2"
+    )
+    sync_files_test3 = sync_files_task.override(task_id="sync_files_test3")(
+        source_base_path="/test3", 
+        target_base_path="/test3"
     )
 
