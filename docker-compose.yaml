@@ -136,63 +136,7 @@ services:
 
   airflow-scheduler:
     <<: *airflow-common
-    entrypoint: /bin/bash
-    command:
-      - -c
-      - |
-        # Setup SFTP connections if enabled
-        if [[ "${SFTP_SAMPLE_CONNECTION_IMPORT:-false}" == "true" ]]; then
-          echo "================================================================================"
-          echo "Setting up SFTP Connections (running in scheduler startup)"
-          echo "================================================================================"
-          # Wait a bit for database to be fully ready after init
-          echo "Waiting for database to be fully ready..."
-          sleep 10
-          # Wait for database to be ready with timeout
-          MAX_WAIT=60
-          WAIT_COUNT=0
-          until /entrypoint airflow db check >/dev/null 2>&1; do
-            if [ $WAIT_COUNT -ge $MAX_WAIT ]; then
-              echo "ERROR: Database check timeout after ${MAX_WAIT} attempts"
-              echo "Attempting to import connections anyway..."
-              break
-            fi
-            echo "  Waiting for database... (${WAIT_COUNT}/${MAX_WAIT})"
-            sleep 2
-            WAIT_COUNT=$((WAIT_COUNT + 1))
-          done
-          if [ $WAIT_COUNT -lt $MAX_WAIT ]; then
-            echo "Database is ready!"
-          fi
-          echo ""
-          # Import connections directly using entrypoint
-          echo "Creating Source SFTP Connection: SFTP_SAMPLE_SOURCE"
-          /entrypoint airflow connections delete SFTP_SAMPLE_SOURCE 2>/dev/null || true
-          /entrypoint airflow connections add SFTP_SAMPLE_SOURCE \
-            --conn-type sftp \
-            --conn-host "${SFTP_SOURCE_HOST:-sftp-source}" \
-            --conn-port "${SFTP_SOURCE_PORT:-22}" \
-            --conn-login "${SFTP_SOURCE_USERNAME:-sftpuser}" \
-            --conn-password "${SFTP_SOURCE_PASSWORD:-password}" \
-            --conn-extra '{"key_file": null, "no_host_key_check": true}'
-          echo "✓ Source SFTP Connection created: SFTP_SAMPLE_SOURCE"
-          echo ""
-          echo "Creating Target SFTP Connection: SFTP_SAMPLE_TARGET"
-          /entrypoint airflow connections delete SFTP_SAMPLE_TARGET 2>/dev/null || true
-          /entrypoint airflow connections add SFTP_SAMPLE_TARGET \
-            --conn-type sftp \
-            --conn-host "${SFTP_TARGET_HOST:-sftp-target}" \
-            --conn-port "${SFTP_TARGET_PORT:-22}" \
-            --conn-login "${SFTP_TARGET_USERNAME:-sftpuser}" \
-            --conn-password "${SFTP_TARGET_PASSWORD:-password}" \
-            --conn-extra '{"key_file": null, "no_host_key_check": true}'
-          echo "✓ Target SFTP Connection created: SFTP_SAMPLE_TARGET"
-          echo ""
-          echo "SFTP Connections setup completed!"
-          echo ""
-        fi
-        # Start scheduler
-        exec /entrypoint scheduler
+    command: scheduler
     healthcheck:
       test: ["CMD", "curl", "--fail", "http://localhost:8974/health"]
       interval: 30s
@@ -204,17 +148,6 @@ services:
       <<: *airflow-common-depends-on
       airflow-init:
         condition: service_completed_successfully
-    environment:
-      <<: *airflow-common-env
-      SFTP_SAMPLE_CONNECTION_IMPORT: ${SFTP_SAMPLE_CONNECTION_IMPORT:-false}
-      SFTP_SOURCE_HOST: ${SFTP_SOURCE_HOST:-sftp-source}
-      SFTP_SOURCE_PORT: ${SFTP_SOURCE_PORT:-22}
-      SFTP_SOURCE_USERNAME: ${SFTP_SOURCE_USERNAME:-sftpuser}
-      SFTP_SOURCE_PASSWORD: ${SFTP_SOURCE_PASSWORD:-password}
-      SFTP_TARGET_HOST: ${SFTP_TARGET_HOST:-sftp-target}
-      SFTP_TARGET_PORT: ${SFTP_TARGET_PORT:-22}
-      SFTP_TARGET_USERNAME: ${SFTP_TARGET_USERNAME:-sftpuser}
-      SFTP_TARGET_PASSWORD: ${SFTP_TARGET_PASSWORD:-password}
 
   airflow-dag-processor:
     <<: *airflow-common
@@ -270,6 +203,95 @@ services:
       <<: *airflow-common-depends-on
       airflow-init:
         condition: service_completed_successfully
+
+  airflow-connection-setup:
+    <<: *airflow-common
+    command:
+      - bash
+      - -c
+      - |
+        # Setup SFTP connections if enabled
+        if [[ "${SFTP_SAMPLE_CONNECTION_IMPORT:-false}" == "true" ]]; then
+          echo "================================================================================"
+          echo "Setting up SFTP Connections"
+          echo "================================================================================"
+          # Wait a bit for Airflow environment to be fully initialized
+          # This is important on first run when Python environment needs to be set up
+          echo "Waiting for Airflow environment to initialize..."
+          sleep 15
+          # Wait for database to be ready with timeout
+          MAX_WAIT=60
+          WAIT_COUNT=0
+          echo "Checking database and Airflow environment..."
+          # Use airflow command directly (entrypoint script has already set up the environment)
+          until airflow db check >/dev/null 2>&1; do
+            if [ $WAIT_COUNT -ge $MAX_WAIT ]; then
+              echo "ERROR: Database check timeout after ${MAX_WAIT} attempts"
+              echo "Attempting to import connections anyway..."
+              break
+            fi
+            echo "  Waiting for database and Airflow environment... (${WAIT_COUNT}/${MAX_WAIT})"
+            sleep 2
+            WAIT_COUNT=$((WAIT_COUNT + 1))
+          done
+          if [ $WAIT_COUNT -lt $MAX_WAIT ]; then
+            echo "Database and Airflow environment are ready!"
+          fi
+          echo ""
+          # Import connections
+          echo "Creating Source SFTP Connection: SFTP_SAMPLE_SOURCE"
+          airflow connections delete SFTP_SAMPLE_SOURCE 2>/dev/null || true
+          airflow connections add SFTP_SAMPLE_SOURCE \
+            --conn-type sftp \
+            --conn-host "${SFTP_SOURCE_HOST:-sftp-source}" \
+            --conn-port "${SFTP_SOURCE_PORT:-22}" \
+            --conn-login "${SFTP_SOURCE_USERNAME:-sftpuser}" \
+            --conn-password "${SFTP_SOURCE_PASSWORD:-password}" \
+            --conn-extra '{"key_file": null, "no_host_key_check": true}'
+          echo "✓ Source SFTP Connection created: SFTP_SAMPLE_SOURCE"
+          echo ""
+          echo "Creating Target SFTP Connection: SFTP_SAMPLE_TARGET"
+          airflow connections delete SFTP_SAMPLE_TARGET 2>/dev/null || true
+          airflow connections add SFTP_SAMPLE_TARGET \
+            --conn-type sftp \
+            --conn-host "${SFTP_TARGET_HOST:-sftp-target}" \
+            --conn-port "${SFTP_TARGET_PORT:-22}" \
+            --conn-login "${SFTP_TARGET_USERNAME:-sftpuser}" \
+            --conn-password "${SFTP_TARGET_PASSWORD:-password}" \
+            --conn-extra '{"key_file": null, "no_host_key_check": true}'
+          echo "✓ Target SFTP Connection created: SFTP_SAMPLE_TARGET"
+          echo ""
+          echo "SFTP Connections setup completed!"
+          echo ""
+        else
+          echo "SFTP connection setup is disabled (SFTP_SAMPLE_CONNECTION_IMPORT=false)"
+        fi
+    restart: "no"
+    depends_on:
+      <<: *airflow-common-depends-on
+      airflow-init:
+        condition: service_completed_successfully
+      airflow-scheduler:
+        condition: service_healthy
+      airflow-apiserver:
+        condition: service_healthy
+      airflow-worker:
+        condition: service_healthy
+      airflow-triggerer:
+        condition: service_healthy
+      airflow-dag-processor:
+        condition: service_healthy
+    environment:
+      <<: *airflow-common-env
+      SFTP_SAMPLE_CONNECTION_IMPORT: ${SFTP_SAMPLE_CONNECTION_IMPORT:-false}
+      SFTP_SOURCE_HOST: ${SFTP_SOURCE_HOST:-sftp-source}
+      SFTP_SOURCE_PORT: ${SFTP_SOURCE_PORT:-22}
+      SFTP_SOURCE_USERNAME: ${SFTP_SOURCE_USERNAME:-sftpuser}
+      SFTP_SOURCE_PASSWORD: ${SFTP_SOURCE_PASSWORD:-password}
+      SFTP_TARGET_HOST: ${SFTP_TARGET_HOST:-sftp-target}
+      SFTP_TARGET_PORT: ${SFTP_TARGET_PORT:-22}
+      SFTP_TARGET_USERNAME: ${SFTP_TARGET_USERNAME:-sftpuser}
+      SFTP_TARGET_PASSWORD: ${SFTP_TARGET_PASSWORD:-password}
 
   airflow-init:
     <<: *airflow-common
