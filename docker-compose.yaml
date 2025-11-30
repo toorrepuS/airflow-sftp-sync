@@ -333,5 +333,27 @@ services:
       airflow-init:
         condition: service_completed_successfully
 
+  # SFTP Source Server for testing
+  sftp-source:
+    image: atmoz/sftp:latest
+    container_name: sftp-source
+    ports:
+      - "2222:22"
+    volumes:
+      - ${AIRFLOW_PROJ_DIR:-.}/sftp-source/data:/home/sftpuser/upload
+    command: sftpuser:password:1001:1001
+    restart: always
+
+  # SFTP Target Server for testing
+  sftp-target:
+    image: atmoz/sftp:latest
+    container_name: sftp-target
+    ports:
+      - "2223:22"
+    volumes:
+      - ${AIRFLOW_PROJ_DIR:-.}/sftp-target/data:/home/sftpuser/upload
+    command: sftpuser:password:1001:1001
+    restart: always
+
 volumes:
   postgres-db-volume:
